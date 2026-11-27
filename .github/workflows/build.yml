@@ -1,43 +1,57 @@
-@echo off
-setlocal
-REM Se place a la racine du projet, quel que soit le dossier d'appel
-cd /d "%~dp0.."
+name: Build Bluetooth Manager
 
-echo [1/5] Verification de Python 64 bits...
-py -3.12 -c "import struct,sys; sys.exit(0 if struct.calcsize('P')*8==64 else 1)" 2>nul
-if errorlevel 1 (
-  py -3.11 -c "import struct,sys; sys.exit(0 if struct.calcsize('P')*8==64 else 1)" 2>nul
-  if errorlevel 1 (
-    echo ERREUR : installez Python 3.11 ou 3.12 en version 64 bits ^(python.org^).
-    exit /b 1
-  )
-  set PYV=3.11
-) else (
-  set PYV=3.12
-)
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
 
-echo [2/5] Environnement virtuel .venv ^(Python %PYV%^)...
-if not exist .venv py -%PYV% -m venv .venv || exit /b 1
-call .venv\Scripts\activate.bat || exit /b 1
-python -m pip install --upgrade pip || exit /b 1
-pip install -r requirements-dev.txt || exit /b 1
+permissions:
+  contents: write
 
-echo [3/5] Tests unitaires...
-python -m unittest discover -s tests -v || exit /b 1
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
 
-echo [4/5] Compilation PyInstaller ^(onedir, sans console^)...
-if exist dist rmdir /s /q dist
-if exist build\work rmdir /s /q build\work
-pyinstaller --noconfirm --clean --windowed --onedir ^
-  --name BluetoothManager ^
-  --paths src ^
-  --workpath build\work ^
-  --specpath build ^
-  --collect-all bleak ^
-  --collect-all winrt ^
-  --hidden-import serial.tools.list_ports_windows ^
-  src\main.py || exit /b 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
 
-echo [5/5] Termine : dist\BluetoothManager\BluetoothManager.exe
-echo Pour l'installateur : "%%ProgramFiles(x86)%%\Inno Setup 6\ISCC.exe" installer\setup_win64.iss
-endlocal
+      - name: Installer les dépendances
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Tests unitaires
+        run: python -m unittest discover -s tests -v
+
+      - name: Compiler avec PyInstaller
+        shell: cmd
+        run: pyinstaller --noconfirm --clean --windowed --onedir --name BluetoothManager --paths src --workpath build\work --specpath build --collect-all bleak --collect-all winrt --hidden-import serial.tools.list_ports_windows src\main.py
+
+      - name: Installer Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Fabriquer l'installateur
+        shell: cmd
+        run: '"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\setup_win64.iss'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BluetoothManager-Setup-x64
+          path: dist_installer/BluetoothManager_Setup_x64.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BluetoothManager-portable-x64
+          path: dist/BluetoothManager/
+
+      - name: Publier la release (tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist_installer/BluetoothManager_Setup_x64.exe
+
