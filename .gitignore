@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+dist/
+dist_installer/
+build/work/
+*.log
